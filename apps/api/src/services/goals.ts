@@ -1,17 +1,20 @@
 import type { Goal } from '@prisma/client';
+import type { DbClient } from '../capabilities/types.js';
 import { type DayString } from '../domain/dates.js';
 import {
-  averageScore,
-  computeStreak,
-  dailyScore,
-  goalProgress,
   rankLeaderboard,
+  summarizeParticipant,
   type LeaderboardEntry,
 } from '../domain/scoring.js';
 import type { LeaderboardMode } from '../domain/enums.js';
 import { forbidden, notFound } from '../lib/errors.js';
 import { prisma } from '../lib/prisma.js';
-import { buildScoreInput, ensureOccurrences, goalToday } from './occurrences.js';
+import {
+  buildScoreInput,
+  buildScoreInputFromCompletions,
+  ensureOccurrences,
+  goalToday,
+} from './occurrences.js';
 
 /**
  * Privacy gate. Every goal-scoped read and write goes through this, so a private
@@ -24,8 +27,9 @@ export async function loadGoalForUser(
   goalId: string,
   userId: string,
   need: 'read' | 'participate' | 'own' = 'read',
+  client: DbClient = prisma,
 ) {
-  const goal = await prisma.goal.findUnique({
+  const goal = await client.goal.findUnique({
     where: { id: goalId },
     include: {
       participants: { include: { user: { include: { profile: true } } } },
@@ -58,12 +62,7 @@ export async function participantSummary(
   today: DayString,
 ) {
   const input = await buildScoreInput(goal, participant, today);
-  return {
-    progress: goalProgress(input, today),
-    streak: computeStreak(input, today),
-    today: dailyScore(input, today),
-    average: averageScore(input, today),
-  };
+  return summarizeParticipant(input, today);
 }
 
 /**
@@ -72,6 +71,10 @@ export async function participantSummary(
  * DAILY answers "who is doing best today" using only the current challenge day.
  * AVERAGE answers "who has been most consistent" using only finished days, so a
  * participant with an evening task is never marked down at 09:00.
+ *
+ * Uses a single batched completion query for all active participants and a
+ * single-pass `summarizeParticipant` computation per participant (O(1) DB queries
+ * regardless of participant count).
  */
 export async function buildLeaderboard(
   goalId: string,
@@ -93,27 +96,55 @@ export async function buildLeaderboard(
   await ensureOccurrences(goalId, undefined, now);
   const today = goalToday(goal, now);
 
-  const rows = await Promise.all(
-    goal.participants.map(async (participant) => {
-      const input = await buildScoreInput(goal, participant, today, goal.tasks);
-      const day = dailyScore(input, today);
-      const avg = averageScore(input, today);
-      const streak = computeStreak(input, today);
-      const progress = goalProgress(input, today);
+  if (goal.participants.length === 0) {
+    return { today, mode, entries: [] };
+  }
 
-      return {
-        participantId: participant.id,
-        userId: participant.userId,
-        name: participant.user.name,
-        avatarEmoji: participant.user.profile?.avatarEmoji ?? '🐱',
-        percent: mode === 'daily' ? day.percent : avg.percent,
-        completed: day.completed,
-        required: day.required,
-        currentStreak: streak.current,
-        totalCompleted: progress.completedOccurrences,
-      };
-    }),
-  );
+  const participantIds = goal.participants.map((p) => p.id);
+  const completedRows = await prisma.taskOccurrence.findMany({
+    where: {
+      participantId: { in: participantIds },
+      status: 'COMPLETED',
+      dueDate: { gte: goal.startDate, lte: today },
+    },
+    select: { participantId: true, taskDefinitionId: true, dueDate: true },
+  });
+
+  const completedByParticipant = new Map<
+    string,
+    Array<{ taskDefinitionId: string; dueDate: DayString }>
+  >();
+  for (const row of completedRows) {
+    let list = completedByParticipant.get(row.participantId);
+    if (!list) {
+      list = [];
+      completedByParticipant.set(row.participantId, list);
+    }
+    list.push({ taskDefinitionId: row.taskDefinitionId, dueDate: row.dueDate });
+  }
+
+  const rows = goal.participants.map((participant) => {
+    const input = buildScoreInputFromCompletions(
+      goal,
+      participant,
+      today,
+      goal.tasks,
+      completedByParticipant.get(participant.id) ?? [],
+    );
+    const { today: day, average: avg, streak, progress } = summarizeParticipant(input, today);
+
+    return {
+      participantId: participant.id,
+      userId: participant.userId,
+      name: participant.user.name,
+      avatarEmoji: participant.user.profile?.avatarEmoji ?? '🐱',
+      percent: mode === 'daily' ? day.percent : avg.percent,
+      completed: day.completed,
+      required: day.required,
+      currentStreak: streak.current,
+      totalCompleted: progress.completedOccurrences,
+    };
+  });
 
   return { today, mode, entries: rankLeaderboard(rows) };
 }

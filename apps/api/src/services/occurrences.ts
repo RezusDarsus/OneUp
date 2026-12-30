@@ -27,17 +27,24 @@ export function goalToday(goal: Pick<Goal, 'timezone'>, now = new Date()): DaySt
 /**
  * The window a participant is scored over: never before the goal started or
  * before they joined, never after they left or after the deadline.
+ *
+ * `to` caps the *reported* range at `today`, while `eligibilityEnd` records the
+ * participant's true last eligible day (`leftOn` / `deadline`, or `null` while
+ * ongoing) so weekly-quota tasks keep their full Mon–Sun horizon.
  */
 export function scoringWindow(
   goal: Pick<Goal, 'startDate' | 'deadline'>,
   participant: Pick<GoalParticipant, 'joinedOn' | 'leftOn'>,
   today: DayString,
-): { from: DayString; to: DayString } {
+): { from: DayString; to: DayString; eligibilityEnd: DayString | null } {
   const from = maxDay(goal.startDate, participant.joinedOn);
-  let to = today;
-  if (participant.leftOn) to = minDay(to, participant.leftOn);
-  if (goal.deadline) to = minDay(to, goal.deadline);
-  return { from, to };
+  let eligibilityEnd: DayString | null = null;
+  if (participant.leftOn) eligibilityEnd = participant.leftOn;
+  if (goal.deadline) {
+    eligibilityEnd = eligibilityEnd ? minDay(eligibilityEnd, goal.deadline) : goal.deadline;
+  }
+  const to = eligibilityEnd ? minDay(today, eligibilityEnd) : today;
+  return { from, to, eligibilityEnd };
 }
 
 /**
@@ -102,15 +109,22 @@ export async function ensureOccurrences(
 
   if (rows.length === 0) return;
 
-  // Read the already-materialised rows once and filter them out here rather than
-  // relying on createMany's `skipDuplicates`. Both work on PostgreSQL; this keeps the
-  // insert an all-or-nothing statement and makes "how many were actually new?"
-  // answerable, which matters because this runs on every read of a day. The unique
-  // index remains the real guard against duplicates.
+  // Bound the lookup to the exact date range we are materialising rather than
+  // loading every historical occurrence ever created, and pass
+  // `skipDuplicates: true` so concurrent reads racing on the same day or join
+  // never collide on the (taskDefinitionId, participantId, dueDate) unique index.
+  let minDue = rows[0]!.dueDate;
+  let maxDue = rows[0]!.dueDate;
+  for (const r of rows) {
+    if (r.dueDate < minDue) minDue = r.dueDate;
+    if (r.dueDate > maxDue) maxDue = r.dueDate;
+  }
+
   const existing = await client.taskOccurrence.findMany({
     where: {
       participantId: { in: goal.participants.map((p) => p.id) },
       taskDefinitionId: { in: goal.tasks.map((t) => t.id) },
+      dueDate: { gte: minDue, lte: maxDue },
     },
     select: { taskDefinitionId: true, participantId: true, dueDate: true },
   });
@@ -123,7 +137,29 @@ export async function ensureOccurrences(
   );
   if (missing.length === 0) return;
 
-  await client.taskOccurrence.createMany({ data: missing });
+  await client.taskOccurrence.createMany({ data: missing, skipDuplicates: true });
+}
+
+/**
+ * Pure helper to build a participant's scoring input from pre-fetched
+ * completions (used by batched leaderboard/list queries to avoid N+1 reads).
+ */
+export function buildScoreInputFromCompletions(
+  goal: Pick<Goal, 'startDate' | 'deadline'>,
+  participant: Pick<GoalParticipant, 'joinedOn' | 'leftOn'>,
+  today: DayString,
+  taskRows: TaskDefinition[],
+  completed: Array<{ taskDefinitionId: string; dueDate: DayString }>,
+): ParticipantScoreInput {
+  const { from, to, eligibilityEnd } = scoringWindow(goal, participant, today);
+
+  return {
+    tasks: taskRows.map((task) => ({ taskId: task.id, schedule: scheduleOf(task) })),
+    completions: completed.map((o) => ({ taskId: o.taskDefinitionId, day: o.dueDate })),
+    from,
+    to,
+    eligibilityEnd,
+  };
 }
 
 /**
@@ -141,17 +177,19 @@ export async function buildScoreInput(
     tasks ??
     (await prisma.taskDefinition.findMany({ where: { goalId: goal.id, archivedAt: null } }));
 
-  const completed = await prisma.taskOccurrence.findMany({
-    where: { participantId: participant.id, status: 'COMPLETED' },
-    select: { taskDefinitionId: true, dueDate: true },
-  });
-
   const { from, to } = scoringWindow(goal, participant, today);
 
-  return {
-    tasks: taskRows.map((task) => ({ taskId: task.id, schedule: scheduleOf(task) })),
-    completions: completed.map((o) => ({ taskId: o.taskDefinitionId, day: o.dueDate })),
-    from,
-    to,
-  };
+  const completed =
+    to < from
+      ? []
+      : await prisma.taskOccurrence.findMany({
+          where: {
+            participantId: participant.id,
+            status: 'COMPLETED',
+            dueDate: { gte: from, lte: to },
+          },
+          select: { taskDefinitionId: true, dueDate: true },
+        });
+
+  return buildScoreInputFromCompletions(goal, participant, today, taskRows, completed);
 }

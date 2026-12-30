@@ -371,8 +371,11 @@ export async function loadPlanForTask(taskDefinitionId: string): Promise<PlanWit
   });
 }
 
-export async function loadPlansForGoal(goalId: string): Promise<PlanWithStages[]> {
-  return prisma.progressionPlan.findMany({
+export async function loadPlansForGoal(
+  goalId: string,
+  client: DbClient = prisma,
+): Promise<PlanWithStages[]> {
+  return client.progressionPlan.findMany({
     where: { taskDefinition: { goalId, archivedAt: null } },
     include: { stages: { orderBy: { stageIndex: 'asc' } } },
   });

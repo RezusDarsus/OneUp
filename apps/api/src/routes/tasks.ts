@@ -116,10 +116,15 @@ export default async function taskRoutes(app: FastifyInstance) {
       return { ok: true, alreadyCompleted: true, reward: 0 };
     }
 
-    await prisma.taskOccurrence.update({
-      where: { id },
+    // Atomic conditional transition: two concurrent clicks on the same task
+    // race here, and exactly one observes count === 1 and awards coins.
+    const claimed = await prisma.taskOccurrence.updateMany({
+      where: { id, status: { not: 'COMPLETED' } },
       data: { status: 'COMPLETED', completedAt: new Date() },
     });
+    if (claimed.count === 0) {
+      return { ok: true, alreadyCompleted: true, reward: 0 };
+    }
 
     const reward = occurrence.taskDefinition.reward;
     if (reward > 0) {

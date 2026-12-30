@@ -250,6 +250,7 @@ model TaskOccurrence {
 
   @@unique([taskDefinitionId, participantId, dueDate])
   @@index([participantId, dueDate])
+  @@index([participantId, status, dueDate])
   @@index([dueDate, status])
 }
 

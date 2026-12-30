@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
 import { notify } from './notifications.js';
 
@@ -44,29 +45,25 @@ export async function grantReward(opts: {
 
 /** Reverse the reward for an occurrence exactly once, when a completion is undone. */
 export async function revertRewardFor(taskOccurrenceId: string) {
-  const existing = await prisma.rewardTransaction.findUnique({ where: { taskOccurrenceId } });
-  if (!existing) return null;
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.rewardTransaction.findUnique({ where: { taskOccurrenceId } });
+    if (!existing) return null;
 
-  await prisma.$transaction([
-    prisma.rewardTransaction.delete({ where: { id: existing.id } }),
-    prisma.profile.update({
-      where: { userId: existing.userId },
-      data: { totalCoins: { decrement: existing.amount } },
-    }),
-  ]);
+    // Atomic deleteMany ensures concurrent undo requests cannot double-decrement
+    // or throw P2025 when the second request arrives.
+    const removed = await tx.rewardTransaction.deleteMany({ where: { id: existing.id } });
+    if (removed.count === 0) return null;
 
-  const profile = await prisma.profile.findUnique({ where: { userId: existing.userId } });
-  if (profile) {
-    // Never let a revert push the balance negative.
-    if (profile.totalCoins < 0) {
-      await prisma.profile.update({ where: { userId: existing.userId }, data: { totalCoins: 0 } });
+    const profile = await tx.profile.findUnique({ where: { userId: existing.userId } });
+    if (profile) {
+      const nextCoins = Math.max(0, profile.totalCoins - existing.amount);
+      await tx.profile.update({
+        where: { userId: existing.userId },
+        data: { totalCoins: nextCoins, level: levelFor(nextCoins) },
+      });
     }
-    await prisma.profile.update({
-      where: { userId: existing.userId },
-      data: { level: levelFor(Math.max(0, profile.totalCoins)) },
-    });
-  }
-  return existing;
+    return existing;
+  });
 }
 
 // ------------------------------------------------------------- achievements
@@ -92,7 +89,16 @@ export async function unlockAchievement(userId: string, code: AchievementCode) {
   });
   if (already) return null;
 
-  await prisma.userAchievement.create({ data: { userId, achievementId: achievement.id } });
+  try {
+    await prisma.userAchievement.create({ data: { userId, achievementId: achievement.id } });
+  } catch (err) {
+    // Concurrent completions racing on the same milestone hit the unique index;
+    // treat as already unlocked rather than failing the task completion.
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+      return null;
+    }
+    throw err;
+  }
   if (achievement.reward > 0) {
     await grantReward({ userId, amount: achievement.reward, reason: 'ACHIEVEMENT' });
   }

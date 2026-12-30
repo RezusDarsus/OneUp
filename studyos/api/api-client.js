@@ -1,7 +1,12 @@
 window.StudyOSApi = (() => {
-  // The backend serves this page, so the API is whatever origin it came from. Never hardcode a port:
-  // another app on this machine owns 8080, and a stale default would send StudyOS traffic to it.
-  const base = localStorage.getItem('studyos-api-base') || (window.location.protocol.startsWith('http') ? window.location.origin : 'http://localhost:8081');
+  // When mounted inside the unified OneUp website under /study/, route API calls
+  // through /study-api on the same origin; when served directly by StudyOS on
+  // :8081, use window.location.origin directly.
+  const mountedUnderOneUp = window.location.pathname.startsWith('/study');
+  const defaultBase = window.location.protocol.startsWith('http')
+    ? (mountedUnderOneUp ? `${window.location.origin}/study-api` : window.location.origin)
+    : 'http://localhost:8081';
+  const base = localStorage.getItem('studyos-api-base') || defaultBase;
   async function request(path, options = {}) { const response = await fetch(`${base}${path}`, { ...options, headers: { ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }), ...(options.headers || {}) } }); if (!response.ok) { let detail = ''; try { const error = await response.json(); detail = error?.message || ''; } catch (_) {} const failure = new Error(`StudyOS API ${response.status}${detail ? `: ${detail}` : ''}`); failure.status = response.status; failure.detail = detail; throw failure; } return response.status === 204 ? null : response.json(); }
   return {
     base,

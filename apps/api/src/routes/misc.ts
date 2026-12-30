@@ -51,7 +51,14 @@ export default async function miscRoutes(app: FastifyInstance) {
         visibility: 'PUBLIC',
         status: 'ACTIVE',
         ...(category ? { category } : {}),
-        ...(q ? { OR: [{ title: { contains: q } }, { description: { contains: q } }] } : {}),
+        ...(q
+          ? {
+              OR: [
+                { title: { contains: q, mode: 'insensitive' as const } },
+                { description: { contains: q, mode: 'insensitive' as const } },
+              ],
+            }
+          : {}),
       },
       include: {
         owner: { include: { profile: true } },

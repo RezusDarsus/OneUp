@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, Calendar, Gauge, LogOut, Plus, Settings, Share2, Sparkles, Trash2, TrendingUp, UserPlus, Users } from 'lucide-react';
+import { ArrowLeft, Calendar, Gauge, GraduationCap, LogOut, Plus, Settings, Share2, Sparkles, Trash2, TrendingUp, UserPlus, Users } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import TaskRow from '../components/TaskRow';
 import {
@@ -261,6 +261,14 @@ export default function GoalDetail() {
             >
               <Sparkles size={15} /> Ask Copilot
             </button>
+          )}
+          {goal.isParticipant && goal.category === 'STUDY' && (
+            <Link
+              to="/app/study"
+              className="btn-secondary px-4 py-2.5 text-sm flex items-center gap-2"
+            >
+              <GraduationCap size={15} /> Open in StudyOS
+            </Link>
           )}
           {goal.isParticipant && (
             <button

@@ -17,9 +17,10 @@ flowchart LR
   Push --> Web
 ```
 
-- **Fair scoring.** A recurring task describes the schedule. Each occurrence records a specific day in the participant’s time zone. Rest days and days before joining need different handling from missed tasks.
-- **Reliable reminders.** Scheduled work persists in PostgreSQL. The client can fetch saved notifications after reconnecting, even if a live event was missed.
-- **Plan validation.** The server validates AI suggestions through the same goal services as manual edits. Goal tracking also works with the assistant disabled.
+- **Fair scoring.** A recurring task describes the schedule. Each occurrence records a specific challenge day in the goal’s own time zone (while daily notification reminders follow each participant’s profile time zone). Rest days, flexible weekly quotas, and days before joining are kept distinct from missed tasks.
+- **Reliable reminders.** Scheduled work persists in PostgreSQL via `pg-boss`. The client refetches saved notifications on reconnect, so losing live WebSocket push never loses history.
+- **Plan validation.** The server validates AI suggestions through deterministic AST constraint contracts and the same transactional goal services as manual edits. Goal tracking also works with the assistant disabled.
+- **Unified StudyOS Learning Engine.** Study goals seamlessly connect to the embedded StudyOS adaptive tutoring engine (Java 21 / Spring Boot / PostgreSQL + pgvector) under `/study` on the same origin.
 
 ## Quick start
 

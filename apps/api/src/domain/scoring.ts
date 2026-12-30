@@ -21,8 +21,18 @@ export interface ParticipantScoreInput {
   completions: Array<{ taskId: string; day: DayString }>;
   /** First day this participant is scored on (goal start / join day, whichever is later). */
   from: DayString;
-  /** Last day this participant is scored on (today / leave day / deadline, whichever is first). */
+  /** Last day included in reports/progress (today / leave day / deadline, whichever is first). */
   to: DayString;
+  /**
+   * Last day this participant is still eligible to complete tasks (leave day /
+   * deadline, whichever is first — or null for an ongoing goal with no end date).
+   *
+   * Kept separate from `to`: reporting up to Monday must NOT shrink the current
+   * week's available days down to Monday when the participant still has Tue–Sun
+   * left to satisfy a flexible TIMES_PER_WEEK quota. When omitted by legacy unit
+   * tests, falls back to `to`.
+   */
+  eligibilityEnd?: DayString | null;
 }
 
 export interface DayScore {
@@ -33,62 +43,74 @@ export interface DayScore {
   percent: number | null;
 }
 
+interface TaskCompletionBuckets {
+  all: Set<DayString>;
+  byWeek: Map<DayString, Set<DayString>>;
+}
+
 function completionIndex(
   completions: Array<{ taskId: string; day: DayString }>,
-): Map<string, Set<DayString>> {
-  const byTask = new Map<string, Set<DayString>>();
+): Map<string, TaskCompletionBuckets> {
+  const byTask = new Map<string, TaskCompletionBuckets>();
   for (const { taskId, day } of completions) {
-    let set = byTask.get(taskId);
-    if (!set) {
-      set = new Set();
-      byTask.set(taskId, set);
+    let buckets = byTask.get(taskId);
+    if (!buckets) {
+      buckets = { all: new Set(), byWeek: new Map() };
+      byTask.set(taskId, buckets);
     }
-    set.add(day);
+    buckets.all.add(day);
+    const wk = startOfWeek(day);
+    let weekSet = buckets.byWeek.get(wk);
+    if (!weekSet) {
+      weekSet = new Set();
+      buckets.byWeek.set(wk, weekSet);
+    }
+    weekSet.add(day);
   }
   return byTask;
 }
 
+const EMPTY_SET: Set<DayString> = new Set();
+
 function quotaContext(
-  completedDays: Set<DayString> | undefined,
+  buckets: TaskCompletionBuckets | undefined,
   day: DayString,
-  lastScorableDay: DayString,
+  lastScorableDay: DayString | null,
 ): WeeklyQuotaContext {
   const weekStart = startOfWeek(day);
-  const weekEnd = addDays(weekStart, 6);
-  const inWeek = new Set<DayString>();
-  if (completedDays) {
-    for (const d of completedDays) {
-      if (d >= weekStart && d <= weekEnd) inWeek.add(d);
-    }
-  }
+  const inWeek = buckets?.byWeek.get(weekStart) ?? EMPTY_SET;
   return { completedDaysInWeek: inWeek, lastScorableDay };
+}
+
+function quotaHorizonOf(input: Pick<ParticipantScoreInput, 'to' | 'eligibilityEnd'>): DayString | null {
+  return input.eligibilityEnd === undefined ? input.to : input.eligibilityEnd;
 }
 
 /**
  * Per-day required/completed counts.
  *
- * `from`/`to` bound which days are *reported*; the weekly-quota horizon is always
- * the participant's real last scorable day (`input.to`). Keeping those separate
- * matters: asking for a single Monday must not make a 3x/week task look required
- * just because the requested range happens to end that day.
+ * `from`/`to` bound which days are *reported*; the weekly-quota horizon is
+ * `input.eligibilityEnd` (or `input.to` when omitted). Keeping those separate
+ * ensures asking for Monday does not make a 3x/week task required when Tue–Sun
+ * are still open in the week.
  */
 function scoreRange(input: ParticipantScoreInput, from: DayString, to: DayString): DayScore[] {
   const { tasks } = input;
   if (to < from) return [];
 
   const byTask = completionIndex(input.completions);
-  const horizon = input.to;
+  const horizon = quotaHorizonOf(input);
 
   return eachDay(from, to).map((day) => {
     let required = 0;
     let completed = 0;
 
     for (const { taskId, schedule } of tasks) {
-      const completedDays = byTask.get(taskId);
-      const ctx = quotaContext(completedDays, day, horizon);
+      const buckets = byTask.get(taskId);
+      const ctx = quotaContext(buckets, day, horizon);
       if (!isRequiredOn(schedule, day, ctx)) continue;
       required++;
-      if (completedDays?.has(day)) completed++;
+      if (buckets?.all.has(day)) completed++;
     }
 
     return {
@@ -102,13 +124,14 @@ function scoreRange(input: ParticipantScoreInput, from: DayString, to: DayString
 
 /** Tasks the participant may act on today, whether or not they are required. */
 export function availableTasksOn(
-  input: Pick<ParticipantScoreInput, 'tasks' | 'completions' | 'to'>,
+  input: Pick<ParticipantScoreInput, 'tasks' | 'completions' | 'to' | 'eligibilityEnd'>,
   day: DayString,
 ): string[] {
   const byTask = completionIndex(input.completions);
+  const horizon = quotaHorizonOf(input);
   return input.tasks
     .filter(({ taskId, schedule }) =>
-      isAvailableOn(schedule, day, quotaContext(byTask.get(taskId), day, input.to)),
+      isAvailableOn(schedule, day, quotaContext(byTask.get(taskId), day, horizon)),
     )
     .map(({ taskId }) => taskId);
 }
@@ -241,6 +264,87 @@ export function goalProgress(input: ParticipantScoreInput, today: DayString): Go
       totalOccurrences === 0
         ? 0
         : Math.round((completedOccurrences / totalOccurrences) * 1000) / 10,
+  };
+}
+
+export interface ParticipantSummaryMetrics {
+  today: DayScore;
+  average: AverageScore;
+  streak: StreakResult;
+  progress: GoalProgress;
+}
+
+/**
+ * Single-pass computation of daily score, finished-day average, streak and
+ * overall goal progress. Avoids re-expanding `scoreRange` four times per
+ * participant when building leaderboards or goal lists.
+ */
+export function summarizeParticipant(
+  input: ParticipantScoreInput,
+  today: DayString,
+): ParticipantSummaryMetrics {
+  const end = input.to < today ? input.to : today;
+  const days = end < input.from ? [] : scoreRange(input, input.from, end);
+
+  const todayEntry =
+    days.length > 0 && days[days.length - 1]!.day === today
+      ? days[days.length - 1]!
+      : scoreForDay(input, today);
+
+  const lastFinishedDay = addDays(today, -1);
+  let avgTotal = 0;
+  let countedDays = 0;
+  let best = 0;
+  let run = 0;
+  let totalOccurrences = 0;
+  let completedOccurrences = 0;
+
+  for (const day of days) {
+    totalOccurrences += day.required;
+    completedOccurrences += day.completed;
+
+    if (day.day <= lastFinishedDay && day.percent !== null) {
+      avgTotal += day.percent;
+      countedDays++;
+    }
+
+    if (day.percent !== null) {
+      if (day.completed >= day.required) {
+        run++;
+        if (run > best) best = run;
+      } else {
+        run = 0;
+      }
+    }
+  }
+
+  let current = 0;
+  for (let i = days.length - 1; i >= 0; i--) {
+    const day = days[i]!;
+    if (day.percent === null) continue;
+    if (day.completed >= day.required) {
+      current++;
+      continue;
+    }
+    if (day.day === today) continue;
+    break;
+  }
+
+  return {
+    today: todayEntry,
+    average: {
+      percent: countedDays === 0 ? null : Math.round((avgTotal / countedDays) * 10) / 10,
+      countedDays,
+    },
+    streak: { current, best: Math.max(best, current) },
+    progress: {
+      completedOccurrences,
+      totalOccurrences,
+      percent:
+        totalOccurrences === 0
+          ? 0
+          : Math.round((completedOccurrences / totalOccurrences) * 1000) / 10,
+    },
   };
 }
 

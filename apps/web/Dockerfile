@@ -35,5 +35,7 @@ COPY apps/web/nginx.conf /etc/nginx/conf.d/default.conf
 # by hand, from the blocks that want it.
 COPY apps/web/security-headers.conf /etc/nginx/security-headers.conf
 COPY --from=build /app/apps/web/dist /usr/share/nginx/html
+# Mount the unified StudyOS frontend static shell under /study/ on the same origin.
+COPY studyos /usr/share/nginx/html/study
 
 EXPOSE 80

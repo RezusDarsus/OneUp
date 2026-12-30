@@ -64,18 +64,25 @@ export async function createPasswordResetToken(userId: string): Promise<string> 
   return token;
 }
 
-/** Returns the userId if the token is valid, unused and unexpired. */
+/**
+ * Atomically consume a reset token so two concurrent requests with the same
+ * link can never both succeed (TOCTOU-safe).
+ */
 export async function consumePasswordResetToken(token: string): Promise<string | null> {
-  const row = await prisma.passwordResetToken.findUnique({
-    where: { tokenHash: hashToken(token) },
+  const tokenHash = hashToken(token);
+  const now = new Date();
+  return prisma.$transaction(async (tx) => {
+    const claimed = await tx.passwordResetToken.updateMany({
+      where: { tokenHash, usedAt: null, expiresAt: { gt: now } },
+      data: { usedAt: now },
+    });
+    if (claimed.count !== 1) return null;
+    const row = await tx.passwordResetToken.findUnique({
+      where: { tokenHash },
+      select: { userId: true },
+    });
+    return row?.userId ?? null;
   });
-  if (!row || row.usedAt || row.expiresAt.getTime() < Date.now()) return null;
-
-  await prisma.passwordResetToken.update({
-    where: { id: row.id },
-    data: { usedAt: new Date() },
-  });
-  return row.userId;
 }
 
 export function requireUser<T>(value: T | null | undefined): T {
