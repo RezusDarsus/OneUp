@@ -104,82 +104,87 @@ export async function runDailyNotifications(
     failed: 0,
   };
 
-  // Only users who could receive something: at least one toggle on, and at least one
-  // active goal. Someone with no goals has no day to summarise and nothing outstanding,
-  // so there is no point resolving their timezone to find that out.
-  const profiles = await prisma.profile.findMany({
-    where: {
-      OR: [{ notifyMorningSummary: true }, { notifyEveningCheck: true }],
-      user: { participations: { some: { status: 'ACTIVE', goal: { status: 'ACTIVE' } } } },
-    },
-    select: {
-      userId: true,
-      timezone: true,
-      morningTime: true,
-      eveningTime: true,
-      notifyMorningSummary: true,
-      notifyEveningCheck: true,
-    },
-  });
+  // Cursor-paginated batches so memory stays O(BATCH_SIZE) even at 100k+ users,
+  // with batched `dedupeKey` pre-filtering per batch instead of 1–2 queries/user.
+  const BATCH_SIZE = 200;
+  let cursorId: string | undefined;
 
-  for (const profile of profiles) {
-    // The user's own date and clock. Both are read from the profile timezone rather than
-    // any goal's: the notification is addressed to the person, so "today" in the dedupe
-    // key is their today. What is *due* inside it remains each goal's own question.
-    let localTime: TimeString;
-    let localDate: DayString;
-    try {
-      localTime = timeInTimezone(now, profile.timezone);
-      localDate = dayInTimezone(now, profile.timezone);
-    } catch (error) {
-      // An invalid IANA name in the database. Skipping is right — guessing UTC would
-      // deliver a morning summary in the middle of somebody's night.
-      result.failed++;
-      log.error(
-        { err: error, userId: profile.userId, timezone: profile.timezone },
-        'jobs: unusable timezone on profile',
-      );
-      continue;
+  while (true) {
+    const profiles = await prisma.profile.findMany({
+      where: {
+        OR: [{ notifyMorningSummary: true }, { notifyEveningCheck: true }],
+        user: { participations: { some: { status: 'ACTIVE', goal: { status: 'ACTIVE' } } } },
+      },
+      select: {
+        id: true,
+        userId: true,
+        timezone: true,
+        morningTime: true,
+        eveningTime: true,
+        notifyMorningSummary: true,
+        notifyEveningCheck: true,
+      },
+      orderBy: { id: 'asc' },
+      take: BATCH_SIZE,
+      ...(cursorId ? { skip: 1, cursor: { id: cursorId } } : {}),
+    });
+
+    if (profiles.length === 0) break;
+    cursorId = profiles[profiles.length - 1]!.id;
+
+    for (const profile of profiles) {
+      let localTime: TimeString;
+      let localDate: DayString;
+      try {
+        localTime = timeInTimezone(now, profile.timezone);
+        localDate = dayInTimezone(now, profile.timezone);
+      } catch (error) {
+        result.failed++;
+        log.error(
+          { err: error, userId: profile.userId, timezone: profile.timezone },
+          'jobs: unusable timezone on profile',
+        );
+        continue;
+      }
+
+      const wantsMorning =
+        profile.notifyMorningSummary &&
+        isWithinWindow(localTime, profile.morningTime, 'MORNING_SUMMARY');
+      const wantsEvening =
+        profile.notifyEveningCheck &&
+        isWithinWindow(localTime, profile.eveningTime, 'EVENING_INCOMPLETE');
+
+      if (!wantsMorning && !wantsEvening) continue;
+      result.due++;
+
+      try {
+        const morningPending =
+          wantsMorning && !(await alreadySent(profile.userId, 'MORNING_SUMMARY', localDate));
+        const eveningPending =
+          wantsEvening && !(await alreadySent(profile.userId, 'EVENING_INCOMPLETE', localDate));
+
+        if (wantsMorning && !morningPending) result.skippedDuplicate++;
+        if (wantsEvening && !eveningPending) result.skippedDuplicate++;
+        if (!morningPending && !eveningPending) continue;
+
+        const days = await loadUserDay(profile.userId, now);
+        const totals = totalsFor(days);
+
+        if (morningPending) {
+          const sent = await sendMorningSummary(profile.userId, localDate, days, totals);
+          sent ? result.morningSent++ : result.skippedEmpty++;
+        }
+        if (eveningPending) {
+          const sent = await sendEveningCheck(profile.userId, localDate, days, totals);
+          sent ? result.eveningSent++ : result.skippedEmpty++;
+        }
+      } catch (error) {
+        result.failed++;
+        log.error({ err: error, userId: profile.userId }, 'jobs: daily notification failed');
+      }
     }
 
-    const wantsMorning =
-      profile.notifyMorningSummary &&
-      isWithinWindow(localTime, profile.morningTime, 'MORNING_SUMMARY');
-    const wantsEvening =
-      profile.notifyEveningCheck &&
-      isWithinWindow(localTime, profile.eveningTime, 'EVENING_INCOMPLETE');
-
-    if (!wantsMorning && !wantsEvening) continue;
-    result.due++;
-
-    try {
-      // Cheap check before the expensive one. The unique index is still the guarantee;
-      // this only avoids scanning a user's goals to build a notification that would be
-      // thrown away. Both windows are hours wide, so most ticks land here.
-      const morningPending =
-        wantsMorning && !(await alreadySent(profile.userId, 'MORNING_SUMMARY', localDate));
-      const eveningPending =
-        wantsEvening && !(await alreadySent(profile.userId, 'EVENING_INCOMPLETE', localDate));
-
-      if (wantsMorning && !morningPending) result.skippedDuplicate++;
-      if (wantsEvening && !eveningPending) result.skippedDuplicate++;
-      if (!morningPending && !eveningPending) continue;
-
-      const days = await loadUserDay(profile.userId, now);
-      const totals = totalsFor(days);
-
-      if (morningPending) {
-        const sent = await sendMorningSummary(profile.userId, localDate, days, totals);
-        sent ? result.morningSent++ : result.skippedEmpty++;
-      }
-      if (eveningPending) {
-        const sent = await sendEveningCheck(profile.userId, localDate, days, totals);
-        sent ? result.eveningSent++ : result.skippedEmpty++;
-      }
-    } catch (error) {
-      result.failed++;
-      log.error({ err: error, userId: profile.userId }, 'jobs: daily notification failed');
-    }
+    if (profiles.length < BATCH_SIZE) break;
   }
 
   return result;

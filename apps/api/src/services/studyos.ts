@@ -29,12 +29,14 @@ export function toStudyOsUuid(id: string): string {
 async function studyOsFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), BRIDGE_TIMEOUT_MS);
+  const bridgeSecret = process.env.STUDYOS_BRIDGE_SECRET?.trim();
   try {
     const res = await fetch(`${studyOsBaseUrl()}${path}`, {
       ...init,
       signal: controller.signal,
       headers: {
         'Content-Type': 'application/json',
+        ...(bridgeSecret ? { 'X-OneUp-Bridge-Secret': bridgeSecret } : {}),
         ...(init?.headers ?? {}),
       },
     });

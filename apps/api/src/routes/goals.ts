@@ -19,11 +19,17 @@ import {
   loadGoalForUser,
   participantSummary,
 } from '../services/goals.js';
-import { buildScoreInput, ensureOccurrences, goalToday, scheduleOf } from '../services/occurrences.js';
+import {
+  buildScoreInput,
+  buildScoreInputFromCompletions,
+  ensureOccurrences,
+  goalToday,
+  scheduleOf,
+} from '../services/occurrences.js';
 import { findGoalByCode, issueInviteCode, revokeInviteCode } from '../services/invite-codes.js';
 import { loadPlansForGoal, progressionSummary } from '../services/progression.js';
 import { feedbackSummariesForGoal } from '../services/task-feedback.js';
-import { scoreDays } from '../domain/scoring.js';
+import { scoreDays, summarizeParticipant } from '../domain/scoring.js';
 
 const dayString = z.string().refine(isDayString, 'Expected a YYYY-MM-DD date');
 
@@ -100,23 +106,60 @@ export default async function goalRoutes(app: FastifyInstance) {
       orderBy: { createdAt: 'desc' },
     });
 
+    if (participations.length === 0) return { goals: [] };
+
+    // Ensure occurrences for active participations, then batch-load tasks and
+    // completed occurrences across all goals (O(1) queries instead of N+1).
+    await Promise.all(
+      participations.map(({ goal, id: participantId }) => ensureOccurrences(goal.id, [participantId])),
+    );
+
+    const goalIds = participations.map((p) => p.goal.id);
+    const participantIds = participations.map((p) => p.id);
+    const [allTasks, allCompleted] = await Promise.all([
+      prisma.taskDefinition.findMany({
+        where: { goalId: { in: goalIds }, archivedAt: null },
+      }),
+      prisma.taskOccurrence.findMany({
+        where: { participantId: { in: participantIds }, status: 'COMPLETED' },
+        select: { participantId: true, taskDefinitionId: true, dueDate: true },
+      }),
+    ]);
+
+    const tasksByGoal = new Map<string, typeof allTasks>();
+    for (const task of allTasks) {
+      let list = tasksByGoal.get(task.goalId);
+      if (!list) { list = []; tasksByGoal.set(task.goalId, list); }
+      list.push(task);
+    }
+    const completedByParticipant = new Map<string, Array<{ taskDefinitionId: string; dueDate: string }>>();
+    for (const row of allCompleted) {
+      let list = completedByParticipant.get(row.participantId);
+      if (!list) { list = []; completedByParticipant.set(row.participantId, list); }
+      list.push({ taskDefinitionId: row.taskDefinitionId, dueDate: row.dueDate });
+    }
+
     return {
-      goals: await Promise.all(
-        participations.map(async ({ goal, ...participant }) => {
-          await ensureOccurrences(goal.id, [participant.id]);
-          const today = goalToday(goal);
-          const summary = await participantSummary(goal, participant, today);
-          return {
-            ...serializeGoal(goal),
-            participantCount: goal._count.participants,
-            taskCount: goal._count.tasks,
-            progress: summary.progress.percent,
-            streak: summary.streak.current,
-            todayCompleted: summary.today.completed,
-            todayRequired: summary.today.required,
-          };
-        }),
-      ),
+      goals: participations.map(({ goal, ...participant }) => {
+        const today = goalToday(goal);
+        const input = buildScoreInputFromCompletions(
+          goal,
+          participant,
+          today,
+          tasksByGoal.get(goal.id) ?? [],
+          completedByParticipant.get(participant.id) ?? [],
+        );
+        const summary = summarizeParticipant(input, today);
+        return {
+          ...serializeGoal(goal),
+          participantCount: goal._count.participants,
+          taskCount: goal._count.tasks,
+          progress: summary.progress.percent,
+          streak: summary.streak.current,
+          todayCompleted: summary.today.completed,
+          todayRequired: summary.today.required,
+        };
+      }),
     };
   });
 

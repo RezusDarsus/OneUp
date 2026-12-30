@@ -8,17 +8,40 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.LocalDate;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequestMapping("/api/integrations/goalify")
 public class GoalifyIntegrationController {
     private final GoalifyIntegrationService goalify;
+    private final String bridgeSecret;
 
-    public GoalifyIntegrationController(GoalifyIntegrationService goalify) {
+    public GoalifyIntegrationController(
+            GoalifyIntegrationService goalify,
+            @Value("${studyos.bridge.secret:${STUDYOS_BRIDGE_SECRET:}}") String bridgeSecret) {
         this.goalify = goalify;
+        this.bridgeSecret = bridgeSecret == null ? "" : bridgeSecret.trim();
+    }
+
+    /**
+     * Constant-time shared-secret guard for service-to-service bridge calls
+     * when STUDYOS_BRIDGE_SECRET is configured.
+     */
+    private void verifyBridgeSecret(String provided) {
+        if (bridgeSecret.isEmpty()) {
+            return;
+        }
+        if (provided == null || !MessageDigest.isEqual(
+                bridgeSecret.getBytes(StandardCharsets.UTF_8),
+                provided.trim().getBytes(StandardCharsets.UTF_8))) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid OneUp bridge credentials");
+        }
     }
 
     /**
@@ -39,12 +62,18 @@ public class GoalifyIntegrationController {
     }
 
     @PostMapping("/detect-learning-goal")
-    public LearningGoalDetector.Result detect(@RequestBody GoalText request) {
+    public LearningGoalDetector.Result detect(
+            @RequestHeader(value = "X-OneUp-Bridge-Secret", required = false) String secret,
+            @RequestBody GoalText request) {
+        verifyBridgeSecret(secret);
         return LearningGoalDetector.detect(request.title(), request.description());
     }
 
     @PostMapping("/activate")
-    public GoalifyIntegrationService.Activation activate(@Valid @RequestBody ActivationRequest request) {
+    public GoalifyIntegrationService.Activation activate(
+            @RequestHeader(value = "X-OneUp-Bridge-Secret", required = false) String secret,
+            @Valid @RequestBody ActivationRequest request) {
+        verifyBridgeSecret(secret);
         return goalify.activate(new GoalifyIntegrationService.ActivationCommand(
                 parseExternalId(request.userId()),
                 parseExternalId(request.goalifyGoalId()),
@@ -59,16 +88,20 @@ public class GoalifyIntegrationController {
 
     @GetMapping("/workspaces/{workspaceId}/recommendations")
     public GoalifyIntegrationService.RecommendationEnvelope recommendations(
+            @RequestHeader(value = "X-OneUp-Bridge-Secret", required = false) String secret,
             @PathVariable UUID workspaceId,
             @RequestParam(defaultValue = "120") @Min(10) @Max(480) int availableMinutes,
             @RequestParam(required = false) LocalDate date) {
+        verifyBridgeSecret(secret);
         return goalify.recommendations(workspaceId, availableMinutes, date == null ? LocalDate.now() : date);
     }
 
     @PostMapping("/workspaces/{workspaceId}/task-links")
     public GoalifyIntegrationService.TaskLink link(
+            @RequestHeader(value = "X-OneUp-Bridge-Secret", required = false) String secret,
             @PathVariable UUID workspaceId,
             @Valid @RequestBody LinkRequest request) {
+        verifyBridgeSecret(secret);
         return goalify.link(
                 workspaceId,
                 request.studyTaskId(),
@@ -78,9 +111,11 @@ public class GoalifyIntegrationController {
 
     @PostMapping("/workspaces/{workspaceId}/task-completions/{studyTaskId}")
     public StudyPlanService.Completion complete(
+            @RequestHeader(value = "X-OneUp-Bridge-Secret", required = false) String secret,
             @PathVariable UUID workspaceId,
             @PathVariable UUID studyTaskId,
             @RequestBody(required = false) CompletionRequest request) {
+        verifyBridgeSecret(secret);
         CompletionRequest value = request == null ? new CompletionRequest(null, true, null) : request;
         return goalify.completion(
                 workspaceId,
@@ -91,12 +126,18 @@ public class GoalifyIntegrationController {
     }
 
     @GetMapping("/workspaces/{workspaceId}/social-progress")
-    public GoalifyIntegrationService.SocialProgress social(@PathVariable UUID workspaceId) {
+    public GoalifyIntegrationService.SocialProgress social(
+            @RequestHeader(value = "X-OneUp-Bridge-Secret", required = false) String secret,
+            @PathVariable UUID workspaceId) {
+        verifyBridgeSecret(secret);
         return goalify.socialProgress(workspaceId);
     }
 
     @PostMapping("/copilot/route")
-    public CopilotContextRouter.Route route(@RequestBody CopilotRequest request) {
+    public CopilotContextRouter.Route route(
+            @RequestHeader(value = "X-OneUp-Bridge-Secret", required = false) String secret,
+            @RequestBody CopilotRequest request) {
+        verifyBridgeSecret(secret);
         return CopilotContextRouter.route(request.workspaceId(), request.goalType());
     }
 

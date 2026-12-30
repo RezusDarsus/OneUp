@@ -1,10 +1,12 @@
 # OneUp
 
+[![CI](https://github.com/RezusDarsus/OneUp/actions/workflows/ci.yml/badge.svg)](https://github.com/RezusDarsus/OneUp/actions/workflows/ci.yml)
+
 OneUp turns a personal goal into a daily schedule or a challenge with friends. Participants can track streaks, compare progress and receive reminders. An optional AI assistant drafts a plan that the user reviews before saving.
 
 [![Goal planning example from the OneUp product film](apps/web/public/assets/oneup-product-poster.png)](apps/web/public/assets/oneup-product-film.mp4)
 
-[Watch the product film](apps/web/public/assets/oneup-product-film.mp4) · [Development, deployment and configuration](docs/engineering.md)
+[Watch the product film](apps/web/public/assets/oneup-product-film.mp4) · [Engineering guide](docs/engineering.md) · [Benchmarks](docs/benchmarks.md) · [ADRs](docs/adr/001-scoring-horizon-separation.md)
 
 ## How a challenge works
 
