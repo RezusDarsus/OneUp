@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
@@ -5,6 +6,7 @@ import { ZodError } from 'zod';
 import { SESSION_COOKIE, resolveSession } from './lib/auth.js';
 import { auditConfig, reportConfig, trustProxySetting } from './lib/config-audit.js';
 import { HttpError, unauthorized } from './lib/errors.js';
+import { recordHttpMetric, renderPrometheusMetrics } from './lib/metrics.js';
 import { prisma } from './lib/prisma.js';
 import { startJobs, stopJobs } from './jobs/boss.js';
 import authRoutes from './routes/auth.js';
@@ -97,6 +99,27 @@ export async function buildServer() {
       }
     },
   );
+
+  // Correlation ID + Prometheus request metrics (zero external dependencies).
+  app.addHook('onRequest', async (req, reply) => {
+    const incoming = req.headers['x-request-id'];
+    const reqId = typeof incoming === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(incoming)
+      ? incoming
+      : randomUUID();
+    reply.header('X-Request-Id', reqId);
+    (req as FastifyRequest & { _startedAtMs?: number })._startedAtMs = Date.now();
+  });
+
+  app.addHook('onResponse', async (req, reply) => {
+    const started = (req as FastifyRequest & { _startedAtMs?: number })._startedAtMs ?? Date.now();
+    const route = req.routeOptions?.url ?? req.url.split('?')[0] ?? 'unknown';
+    recordHttpMetric(req.method, route, reply.statusCode, Date.now() - started);
+  });
+
+  app.get('/metrics', async (_req, reply) => {
+    reply.type('text/plain; version=0.0.4; charset=utf-8');
+    return renderPrometheusMetrics();
+  });
 
   // Resolve the session on every request; routes opt in to requiring it.
   app.decorateRequest('user', null);

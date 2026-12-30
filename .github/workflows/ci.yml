@@ -56,3 +56,21 @@ jobs:
           DATABASE_URL: postgresql://goalify:ci-test-password@127.0.0.1:5433/goalify_acceptance?schema=public
           JOBS_ENABLED: 'false'
         run: npm run test:acceptance --workspace=apps/api
+
+  studyos-java:
+    name: StudyOS Java 21 Build & Frontend Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run StudyOS frontend tests
+        run: node --test studyos/frontend-tests/*.test.mjs
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Compile StudyOS Spring Boot backend & tests
+        run: mvn -f studyos/backend/pom.xml -B test-compile
