@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  api-and-web:
+    name: Typecheck, Unit Tests & Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run generate --workspace=apps/api
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  acceptance-postgres:
+    name: PostgreSQL 18 Acceptance Suite
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: goalify
+          POSTGRES_PASSWORD: ci-test-password
+          POSTGRES_DB: goalify_acceptance
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd="pg_isready -U goalify -d goalify_acceptance"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run generate --workspace=apps/api
+      - name: Run database migrations
+        env:
+          DATABASE_URL: postgresql://goalify:ci-test-password@127.0.0.1:5433/goalify_acceptance?schema=public
+        run: npm run db:deploy --workspace=apps/api
+      - name: Run acceptance suite
+        env:
+          DATABASE_URL: postgresql://goalify:ci-test-password@127.0.0.1:5433/goalify_acceptance?schema=public
+          JOBS_ENABLED: 'false'
+        run: npm run test:acceptance --workspace=apps/api

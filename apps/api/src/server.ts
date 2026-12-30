@@ -17,6 +17,7 @@ import miscRoutes from './routes/misc.js';
 import realtimeRoutes from './routes/realtime.js';
 import copilotRoutes from './routes/copilot.js';
 import recommendationRoutes from './routes/recommendations.js';
+import studyOsRoutes from './routes/studyos.js';
 import { registerCapabilities } from './capabilities/index.js';
 import { installRuntimeContent } from './runtime-content.js';
 
@@ -141,6 +142,7 @@ export async function buildServer() {
   await app.register(realtimeRoutes, { prefix: '/api' });
   await app.register(copilotRoutes, { prefix: '/api' });
   await app.register(recommendationRoutes, { prefix: '/api' });
+  await app.register(studyOsRoutes, { prefix: '/api' });
 
   return app;
 }

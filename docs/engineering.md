@@ -541,7 +541,7 @@ acceptance suite records this as a skipped test rather than silently omitting it
 
 # Registration IP administration
 
-Set `ADMIN_EMAILS=darsavelidzerezo@gmail.com` in the API deployment environment. For source development, put it in `apps/api/.env`; for the Docker profile, put it in the root `.env`. Apply migrations with `npm run db:deploy --workspace=apps/api`, then restart/rebuild the application. The value is server-side configuration, not a profile field.
+Set `ADMIN_EMAILS=admin@example.com` in the API deployment environment. For source development, put it in `apps/api/.env`; for the Docker profile, put it in the root `.env`. Apply migrations with `npm run db:deploy --workspace=apps/api`, then restart/rebuild the application. The value is server-side configuration, not a profile field.
 
 Sign in with that existing account and open the **Admin** entry in the app navigation, or go directly to `/app/admin`. The server enforces the allowlist on every request; public profiles and ordinary users never receive IP data. Pagination shows 50 IPs at a time, highest account count first.
 

@@ -261,9 +261,10 @@ export interface ProgressionProposalLike {
 export async function resolveSuggestion(
   goalId: string,
   suggestion: { taskId?: string | null; taskTitle?: string | null },
+  client: import('../types.js').DbClient = prisma,
 ): Promise<{ planId: string; taskTitle: string } | { outcome: 'not_found' | 'ambiguous' }> {
-  const plans = await loadPlansForGoal(goalId);
-  const tasks = await prisma.taskDefinition.findMany({
+  const plans = await loadPlansForGoal(goalId, client);
+  const tasks = await client.taskDefinition.findMany({
     where: { goalId, archivedAt: null },
     select: { id: true, title: true },
   });
@@ -302,15 +303,15 @@ export const proposeProgressionCapability: CapabilityDefinition<
   transactional: true,
   authorize: async (ctx, input, client) => {
     const { loadGoalForUser } = await import('../../services/goals.js');
-    const { participant } = await loadGoalForUser(input.goalId, ctx.userId, 'participate');
+    const { participant } = await loadGoalForUser(input.goalId, ctx.userId, 'participate', client);
     void participant;
     return [{ kind: 'goal', id: input.goalId }];
   },
   execute: async (ctx, input, _refs, tx) => {
     // The decision must be attributed to the GOAL PARTICIPANT, not the raw
-    // user id — resolved server-side here (in-transaction, ownership-checked).
+    // user id — resolved server-side inside `tx` (in-transaction, ownership-checked).
     const { loadGoalForUser } = await import('../../services/goals.js');
-    const { participant } = await loadGoalForUser(input.goalId, ctx.userId, 'participate');
+    const { participant } = await loadGoalForUser(input.goalId, ctx.userId, 'participate', tx);
     // Ownership was just proven in authorize; the participant id is required
     // for a correctly attributed decision.
     if (!participant) throw new CapabilityError('CAPABILITY_FORBIDDEN', 'You are not part of this goal');
@@ -321,7 +322,7 @@ export const proposeProgressionCapability: CapabilityDefinition<
       if (suggestion.proposedProgressionAction !== 'ADVANCE' && suggestion.proposedProgressionAction !== 'REDUCE') {
         continue;
       }
-      const resolved = await resolveSuggestion(input.goalId, suggestion);
+      const resolved = await resolveSuggestion(input.goalId, suggestion, tx);
       if ('outcome' in resolved) {
         // 0 matches or ambiguous: skipped deterministically, counted in the
         // audit — never silently picked among duplicates.
@@ -330,26 +331,22 @@ export const proposeProgressionCapability: CapabilityDefinition<
       }
       if (seen.has(resolved.planId)) continue;
       seen.add(resolved.planId);
-      try {
-        const result = await applyDecision({
-          planId: resolved.planId,
-          participantId: participant.id,
-          action: suggestion.proposedProgressionAction,
-          source: 'COPILOT',
-        }, tx);
-        const { progressionSummary } = await import('../../services/progression.js');
-        proposals.push({
-          planId: resolved.planId,
-          taskTitle: resolved.taskTitle,
-          requested: suggestion.proposedProgressionAction,
-          reviewAction: result.verdict.action,
-          stageLabel: progressionSummary(result.plan).stageLabel,
-          reason: result.reason,
-          applied: result.applied,
-        });
-      } catch {
-        continue;
-      }
+      const result = await applyDecision({
+        planId: resolved.planId,
+        participantId: participant.id,
+        action: suggestion.proposedProgressionAction,
+        source: 'COPILOT',
+      }, tx);
+      const { progressionSummary } = await import('../../services/progression.js');
+      proposals.push({
+        planId: resolved.planId,
+        taskTitle: resolved.taskTitle,
+        requested: suggestion.proposedProgressionAction,
+        reviewAction: result.verdict.action,
+        stageLabel: progressionSummary(result.plan).stageLabel,
+        reason: result.reason,
+        applied: result.applied,
+      });
     }
     return { proposals, unresolved };
   },

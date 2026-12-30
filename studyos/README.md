@@ -18,7 +18,7 @@ Prerequisites:
 - The bundled Maven and Node runtimes in `tools`
 - NVIDIA API credentials configured as Windows user environment variables
 
-From `C:\Users\rezus\Desktop\problem`:
+From `studyos/`:
 
 ```powershell
 .\configure-nvidia.ps1
@@ -70,6 +70,6 @@ API keys are read from Windows user environment variables and are never stored i
 - A tutor session for today: an ordered sequence with per-step minutes and the readiness shift it is expected to produce
 - A long-term learner profile: what is working, what is at risk, and how you study
 
-The Java/Spring implementation is in [backend](C:\Users\rezus\Desktop\problem\backend), with PostgreSQL setup in `backend\docker-compose.yml`.
+The Java/Spring implementation is in [backend](backend/), with PostgreSQL setup in `backend/docker-compose.yml`.
 
 Phase 3 audit findings and the compatibility strategy are in `backend/docs/phase-3-audit.md`. The completed milestone and acceptance-flow map is in `backend/docs/phase-3-implementation-status.md`. New Goalify integrations should follow `backend/docs/goalify-studyos-api-contract.md` and use `/api/workspaces`; `/api/courses` remains a compatibility surface.

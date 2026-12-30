@@ -80,6 +80,9 @@ const registerSchema = z
     path: ['confirmPassword'],
   });
 
+const DUMMY_PASSWORD_HASH =
+  '$2a$10$CwTycUXWue0Thq9StjUM0uJ8u1uC6oF7dY2G0p2y9W4zQ7bP5y8iG';
+
 const loginSchema = z.object({
   email: z.string().trim().toLowerCase().email('Please enter a valid email'),
   password: z.string().min(1, 'Please enter your password'),
@@ -180,8 +183,13 @@ export default async function authRoutes(app: FastifyInstance) {
     );
 
     const user = await prisma.user.findUnique({ where: { email: body.email } });
-    // Same message either way, so the endpoint cannot be used to enumerate accounts.
-    if (!user || !(await verifyPassword(body.password, user.passwordHash))) {
+    // Always run bcrypt verification (against a dummy hash when the account
+    // does not exist) so login response timing cannot enumerate registered emails.
+    const passwordMatches = await verifyPassword(
+      body.password,
+      user?.passwordHash ?? DUMMY_PASSWORD_HASH,
+    );
+    if (!user || !passwordMatches) {
       // Only failures are counted, so someone signing in correctly a hundred times in an
       // afternoon — a phone reconnecting, a tab reopened — is never throttled.
       loginPerAccount.record(accountKey);
@@ -222,8 +230,9 @@ export default async function authRoutes(app: FastifyInstance) {
         ownedGoals: {
           include: {
             tasks: true,
-            participants: true,
-            invitations: true,
+            // Scope to the requesting user's own participation row — never
+            // export other participants' private progress or invitations.
+            participants: { where: { userId: req.user!.id } },
           },
         },
         achievements: true,

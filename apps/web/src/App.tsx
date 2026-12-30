@@ -21,6 +21,7 @@ const CopilotInterview = lazy(() => import('./pages/CopilotInterview'));
 const DraftReview = lazy(() => import('./pages/DraftReview'));
 const ProductShowcase = lazy(() => import('./pages/ProductShowcase'));
 const Admin = lazy(() => import('./pages/Admin'));
+const StudyOS = lazy(() => import('./pages/StudyOS'));
 
 function FullPageSpinner() {
   return (
@@ -87,6 +88,7 @@ export default function App() {
               <Route path="profile/:id" element={<Profile />} />
               <Route path="admin" element={<Admin />} />
               <Route path="rewards" element={<Rewards />} />
+              <Route path="study" element={<StudyOS />} />
             </Route>
 
             <Route path="*" element={<Navigate to="/" replace />} />

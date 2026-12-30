@@ -147,9 +147,9 @@ describe('Stage 6: deterministic gap parser — the three registered questions',
     });
     expect(deterministicGapResolution('gap_session_shape', 4)).toBeNull();
     expect(deterministicGapResolution('gap_session_shape', 301)).toBeNull();
-    expect(deterministicGapResolution('gap_timeframe', '2026-10-30')).toEqual({
+    expect(deterministicGapResolution('gap_timeframe', '2028-10-30')).toEqual({
       property: 'goal.deadline', scope: 'goal', relation: 'eq',
-      value: { kind: 'date', value: '2026-10-30' },
+      value: { kind: 'date', value: '2028-10-30' },
     });
     // A prose timeframe never fabricates a date.
     expect(deterministicGapResolution('gap_timeframe', 'in two months')).toBeNull();

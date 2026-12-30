@@ -3,6 +3,7 @@ import {
   ChevronRight,
   Compass,
   Gift,
+  GraduationCap,
   Home,
   LogOut,
   Shield,
@@ -20,6 +21,7 @@ import { ProgressBar, UpMarker } from './ui';
 const navItems = [
   { icon: Home, label: 'Home', to: '/app' },
   { icon: Target, label: 'My Goals', to: '/app/goals' },
+  { icon: GraduationCap, label: 'StudyOS', to: '/app/study' },
   { icon: Compass, label: 'Discover', to: '/app/discover' },
   { icon: Users, label: 'Friends', to: '/app/friends' },
   { icon: Trophy, label: 'Leaderboard', to: '/app/leaderboard' },

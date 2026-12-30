@@ -26,6 +26,7 @@ import {
   goalProgress,
   rankLeaderboard,
   scoreForDay,
+  summarizeParticipant,
 } from './scoring.js';
 
 const schedule = (over: Partial<TaskSchedule>): TaskSchedule => ({
@@ -426,6 +427,44 @@ describe('times per week', () => {
       completed: 1,
       percent: 100,
     });
+  });
+
+  it('does not penalise Monday or corrupt Tuesday/Wednesday streaks when today is mid-week on an ongoing goal', () => {
+    // Regression test for scoringWindow vs eligibilityEnd separation:
+    // Week 1 (Aug 10..16) completed 3/3 -> streak 3, avg 100%.
+    // Week 2 begins Mon Aug 17 with 0 completions so far on an ongoing goal (eligibilityEnd: null).
+    const ongoing = schedule({
+      recurrenceType: 'TIMES_PER_WEEK',
+      recurrenceConfig: { timesPerWeek: 3 },
+      startDate: '2026-08-10',
+    });
+    const prevWeekDone = [
+      { taskId: 'gym', day: '2026-08-10' },
+      { taskId: 'gym', day: '2026-08-12' },
+      { taskId: 'gym', day: '2026-08-14' },
+    ];
+
+    for (const today of ['2026-08-17', '2026-08-18', '2026-08-19', '2026-08-20']) {
+      const input: ParticipantScoreInput = {
+        tasks: [{ taskId: 'gym', schedule: ongoing }],
+        completions: prevWeekDone,
+        from: '2026-08-10',
+        to: today,
+        eligibilityEnd: null,
+      };
+      // Monday must remain neutral (null) regardless of whether today is Mon, Tue, Wed, or Thu.
+      expect(scoreForDay(input, '2026-08-17').percent).toBeNull();
+      // Streak and finished-day average from Week 1 must stay intact through Thu.
+      expect(computeStreak(input, today).current).toBe(3);
+      expect(averageScore(input, today)).toEqual({ percent: 100, countedDays: 3 });
+
+      // Single-pass summarizeParticipant must match individual helpers exactly.
+      const summary = summarizeParticipant(input, today);
+      expect(summary.today).toEqual(dailyScore(input, today));
+      expect(summary.average).toEqual(averageScore(input, today));
+      expect(summary.streak).toEqual(computeStreak(input, today));
+      expect(summary.progress).toEqual(goalProgress(input, today));
+    }
   });
 });
 

@@ -23,13 +23,6 @@
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
-        <configuration>
-          <environmentVariables>
-            <!-- Testcontainers must target Docker Desktop's Linux engine pipe directly: the default
-                 docker_engine pipe answers API requests with HTTP 400 on this Docker version. -->
-            <DOCKER_HOST>npipe:////./pipe/dockerDesktopLinuxEngine</DOCKER_HOST>
-          </environmentVariables>
-        </configuration>
       </plugin>
     </plugins>
   </build>

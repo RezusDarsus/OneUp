@@ -61,6 +61,15 @@ function isUniqueViolation(err: unknown): boolean {
   return typeof err === 'object' && err !== null && (err as { code?: string }).code === 'P2002';
 }
 
+function isClaimUniqueViolation(err: unknown): boolean {
+  if (!isUniqueViolation(err)) return false;
+  const target = (err as { meta?: { target?: unknown } }).meta?.target;
+  if (!target) return true; // commit-time or mock P2002 with no target metadata
+  if (Array.isArray(target)) return target.includes('operationId') || target.includes('capability');
+  if (typeof target === 'string') return target.includes('operationId') || target.includes('capability');
+  return false;
+}
+
 interface StoredExecution {
   id: string;
   inputDigest: string;
@@ -296,11 +305,11 @@ export async function executeCapability<S = unknown>(
       }
       return outcome;
     } catch (err) {
-      // A P2002 escaping the transaction is the claim's unique violation — the
-      // only unique constraint in this transaction — so it is a lost race, not
-      // a business failure. The conflict protocol resolves it from the
-      // committed state.
-      if ((err instanceof ClaimConflict || isUniqueViolation(err)) && pass < 2) {
+      // Only `ClaimConflict` (thrown exclusively from the capability claim
+      // INSERT / conditional reclaim above) represents a lost concurrency race.
+      // Business-write unique violations inside `definition.execute` must fail
+      // fast rather than being misclassified as claim retries.
+      if ((err instanceof ClaimConflict || isClaimUniqueViolation(err)) && pass < 2) {
         // Our claim/reclaim rolled back; resolve from the committed state.
         const fresh = await readExecution(ctx.userId, definition.name, operationId);
         if (fresh && fresh.inputDigest === inputDigest && fresh.state === 'SUCCEEDED') {
