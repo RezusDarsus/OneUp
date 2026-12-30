@@ -13,7 +13,7 @@ All measurements below were collected against a live local **PostgreSQL 18** ins
 
 | Metric | Legacy N+1 (Before) | Batched + Single-Pass (After) | Improvement |
 |---|---:|---:|---:|
-| **SQL queries / request** | **505** | **6** | **−98.81%** ($O(N) \to O(1)$) |
+| **SQL queries / request** | **505** | **6** | **−98.81%** (`O(N) → O(1)`) |
 | **Mean latency** | 9,912.23 ms | **3,360.97 ms** | **2.95× faster** |
 | **p50 latency** | 9,359.11 ms | **3,378.35 ms** | **2.77× faster** |
 | **p95 latency** | 12,266.35 ms | **3,877.42 ms** | **3.16× faster** |

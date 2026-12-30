@@ -29,7 +29,7 @@ If you are reviewing this repository for engineering depth, start with these fiv
 | Capability | Primary Implementation | What It Demonstrates |
 |---|---|---|
 | **Transactional Capability Executor** | [`apps/api/src/capabilities/executor.ts`](apps/api/src/capabilities/executor.ts) | Separates non-transactional LLM `prepare` calls from single-transaction DB idempotency claims, in-transaction authorization rechecks, replay protection, and post-commit hooks. |
-| **Deterministic Scoring & Recurrence Engine** | [`apps/api/src/domain/scoring.ts`](apps/api/src/domain/scoring.ts) · [`recurrence.ts`](apps/api/src/domain/recurrence.ts) · [`dates.ts`](apps/api/src/domain/dates.ts) | Pure, UTC-noon DST-safe calendar arithmetic, separated reporting vs. weekly-quota eligibility horizons, $O(1)$ week-bucketed lookups, and single-pass participant summarization verified across 1,000 randomized property trials. |
+| **Deterministic Scoring & Recurrence Engine** | [`apps/api/src/domain/scoring.ts`](apps/api/src/domain/scoring.ts) · [`recurrence.ts`](apps/api/src/domain/recurrence.ts) · [`dates.ts`](apps/api/src/domain/dates.ts) | Pure, UTC-noon DST-safe calendar arithmetic, separated reporting vs. weekly-quota eligibility horizons, `O(1)` week-bucketed lookups, and single-pass participant summarization verified across 1,000 randomized property trials. |
 | **Constraint-Validated AI Pipeline** | [`apps/api/src/ai/constraint-contract.ts`](apps/api/src/ai/constraint-contract.ts) · [`context.ts`](apps/api/src/ai/context.ts) · [`requirements/`](apps/api/src/ai/requirements) | AST requirement extraction, provenance-ranked context hierarchy (preventing stale memory from overriding goal intent), deterministic constraint verification, and revision-guarded draft generation. |
 | **Fail-Closed Hardening & Observability** | [`apps/api/src/lib/config-audit.ts`](apps/api/src/lib/config-audit.ts) · [`apps/web/nginx.conf`](apps/web/nginx.conf) · [`metrics.ts`](apps/api/src/lib/metrics.ts) | Startup configuration auditor blocking insecure defaults, `X-Forwarded-For` spoofing defense, strict CSP, non-root multi-stage Docker images, `X-Request-Id` tracing, and Prometheus `/metrics`. |
 | **Unified OneUp ↔ StudyOS Bridge** | [`apps/api/src/services/studyos.ts`](apps/api/src/services/studyos.ts) · [`GoalifyIntegrationController.java`](studyos/backend/src/main/java/com/studyos/integration/GoalifyIntegrationController.java) | Same-origin reverse-proxy composition (`/app/study`, `/study/`, `/study-api/`), constant-time shared-secret service authentication, and deterministic Prisma CUID ↔ RFC-4122 UUID mapping. |
@@ -42,7 +42,7 @@ If you are reviewing this repository for engineering depth, start with these fiv
 flowchart LR
   Browser["Browser (Single Origin)"] --> Proxy["Nginx (Prod) / Vite (Dev)"]
 
-  Proxy -->|"/" & "/app/*"| Web["OneUp Web (React 18 + TS)"]
+  Proxy -->|"/ and /app/*"| Web["OneUp Web (React 18 + TS)"]
   Proxy -->|"/study/*"| StudyUI["StudyOS UI (Mounted SPA)"]
   Proxy -->|"/api/*"| API["OneUp API (Fastify 5 + TS)"]
   Proxy -->|"/connection/websocket"| Push["Centrifugo v6 (Stateless Push)"]
@@ -82,7 +82,7 @@ Measured against a live **PostgreSQL 18** database using the reproducible benchm
 
 | Metric (500-Participant Average Leaderboard) | Legacy N+1 (Before) | Batched + Single-Pass (After) | Improvement |
 |---|---:|---:|---:|
-| **SQL queries / request** | 505 | **6** | **−98.81%** ($O(N) \to O(1)$) |
+| **SQL queries / request** | 505 | **6** | **−98.81%** (`O(N) → O(1)`) |
 | **Mean latency** | 9,912.23 ms | **3,360.97 ms** | **2.95× faster** |
 | **p50 latency** | 9,359.11 ms | **3,378.35 ms** | **2.77× faster** |
 | **p95 latency** | 12,266.35 ms | **3,877.42 ms** | **3.16× faster** |
